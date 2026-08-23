@@ -1,0 +1,401 @@
+/* Tailwind v4 build for the AOP settings card.
+ *
+ * - No preflight: only the theme and utilities layers are imported, so the
+ *   Host page stylesheet is never reset by this plugin.
+ * - `prefix(aop)` (declared on the theme import, where Tailwind reads it):
+ *   every generated utility is emitted as `.aop\:*` and candidates are
+ *   written `aop:<variant>:<utility>` in JSX, so nothing can collide with
+ *   Host or other-plugin utilities.
+ * - `@theme inline` keeps shadcn tokens as indirections: `bg-primary`
+ *   compiles to `background-color: var(--aop-primary)` at the use site and
+ *   no `--color-*` custom properties are emitted globally.
+ */
+@import "tailwindcss/theme.css" layer(theme) prefix(aop);
+@import "tailwindcss/utilities.css" layer(utilities);
+
+@source "../**/*.{ts,tsx}";
+
+@custom-variant dark (&:where([data-ds-dark-theme] *));
+
+@theme inline {
+  --color-background: var(--aop-background);
+  --color-foreground: var(--aop-foreground);
+  --color-card: var(--aop-card);
+  --color-card-foreground: var(--aop-card-foreground);
+  --color-popover: var(--aop-popover);
+  --color-popover-foreground: var(--aop-popover-foreground);
+  --color-primary: var(--aop-primary);
+  --color-primary-foreground: var(--aop-primary-foreground);
+  --color-secondary: var(--aop-secondary);
+  --color-secondary-foreground: var(--aop-secondary-foreground);
+  --color-muted: var(--aop-muted);
+  --color-muted-foreground: var(--aop-muted-foreground);
+  --color-accent: var(--aop-accent);
+  --color-accent-foreground: var(--aop-accent-foreground);
+  --color-destructive: var(--aop-destructive);
+  --color-border: var(--aop-border);
+  --color-input: var(--aop-input);
+  --color-ring: var(--aop-ring);
+  --radius-sm: calc(var(--aop-radius) - 4px);
+  --radius-md: calc(var(--aop-radius) - 2px);
+  --radius-lg: var(--aop-radius);
+  --radius-xl: calc(var(--aop-radius) + 4px);
+}
+
+.aop-surface,
+[data-aop-portal-root] {
+  --aop-background: var(--dsw-alias-bg-layer-3, #141414);
+  --aop-foreground: var(--dsw-alias-label-primary, #f3f4f6);
+  --aop-card: var(--dsw-alias-bg-layer-2, #1b1b1b);
+  --aop-card-foreground: var(--aop-foreground);
+  --aop-popover: var(--dsw-specific-menu, #1b1b1b);
+  --aop-popover-foreground: var(--aop-foreground);
+  --aop-primary: var(--dsw-alias-label-primary, #f3f4f6);
+  --aop-primary-foreground: var(--dsw-alias-bg-layer-3, #141414);
+  --aop-secondary: var(--dsw-alias-bg-module-platform, #2a2a2a);
+  --aop-secondary-foreground: var(--dsw-alias-label-secondary, #d1d5db);
+  --aop-muted: var(--dsw-alias-bg-layer-3, #141414);
+  --aop-muted-foreground: var(--dsw-alias-label-tertiary, #9ca3af);
+  --aop-accent: var(--dsw-alias-interactive-bg-hover, #2a2a2a);
+  --aop-accent-foreground: var(--aop-foreground);
+  --aop-destructive: var(--dsw-alias-label-error, #f87171);
+  --aop-border: var(--dsw-alias-border-l2, #3f3f46);
+  --aop-input: var(--dsw-alias-bg-layer-3, #141414);
+  --aop-ring: var(--dsw-alias-brand-primary, #60a5fa);
+  --aop-spacing: 0.25rem;
+  --aop-radius: 12px;
+}
+
+[data-aop-delivery] {
+  color: var(--aop-foreground);
+  isolation: isolate;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+  list-style: none;
+}
+
+[data-aop-delivery] *,
+[data-aop-delivery] *::before,
+[data-aop-delivery] *::after {
+  box-sizing: border-box;
+}
+
+[data-aop-portal-root] {
+  position: relative;
+  z-index: 50;
+}
+
+.aop-card {
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 12px;
+  background: var(--dsw-alias-bg-layer-3);
+  transition: border-color .16s, background .16s;
+}
+
+.aop-card:hover {
+  border-color: var(--dsw-alias-label-dimmed);
+}
+
+.aop-card-open {
+  background: var(--dsw-alias-bg-layer-2);
+  border-color: var(--dsw-alias-label-dimmed);
+}
+
+.aop-card-header {
+  width: 100%;
+  appearance: none;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 16px;
+  border-radius: 12px;
+}
+
+.aop-card-header:focus-visible {
+  outline: 2px solid var(--dsw-alias-brand-primary);
+  outline-offset: -2px;
+}
+
+.aop-card-head-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.aop-card-name {
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--dsw-alias-label-primary);
+}
+
+.aop-card-desc {
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.aop-card-chevron {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  color: var(--dsw-alias-label-tertiary);
+  transition: transform .16s;
+}
+
+.aop-card-chevron-open {
+  transform: rotate(180deg);
+}
+
+.aop-card-pending {
+  flex: none;
+  border-radius: 999px;
+  padding: 1px 8px;
+  font-size: 11px;
+  line-height: 17px;
+  font-weight: 500;
+  white-space: nowrap;
+  background: var(--dsw-alias-bg-module-platform);
+  color: var(--dsw-alias-label-secondary);
+}
+
+.aop-card-body {
+  border-top: 1px solid var(--dsw-alias-border-l2);
+  margin: 0 16px;
+  padding: 12px 0 8px;
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+
+.aop-card-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 12px 0 4px;
+  border-top: 1px solid var(--dsw-alias-border-l2);
+}
+
+.aop-btn-discard,
+.aop-btn-save {
+  appearance: none;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  padding: 5px 14px;
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.5;
+  cursor: pointer;
+}
+
+.aop-btn-discard {
+  border-color: var(--dsw-alias-border-l2);
+  background: none;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.aop-btn-discard:hover:not(:disabled) {
+  color: var(--dsw-alias-label-primary);
+  border-color: var(--dsw-alias-label-dimmed);
+}
+
+.aop-btn-save {
+  background: var(--dsw-alias-label-primary);
+  color: var(--dsw-alias-bg-layer-3);
+}
+
+.aop-btn-discard:disabled,
+.aop-btn-save:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.aop-btn-discard:focus-visible,
+.aop-btn-save:focus-visible {
+  outline: 2px solid var(--dsw-alias-brand-primary);
+  outline-offset: 1px;
+}
+
+.aop-stack,
+.aop-role,
+.aop-policy {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.aop-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 0;
+  min-width: 0;
+}
+
+.aop-field + .aop-field {
+  border-top: 1px solid var(--dsw-alias-border-l2);
+}
+
+.aop-field-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.aop-field-label {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.5;
+  color: var(--dsw-alias-label-primary);
+}
+
+.aop-reset {
+  border: none;
+  background: none;
+  padding: 0;
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--dsw-alias-label-secondary);
+  cursor: pointer;
+}
+
+.aop-reset:hover:not(:disabled) {
+  color: var(--dsw-alias-label-primary);
+}
+
+.aop-reset:disabled {
+  cursor: default;
+}
+
+.aop-hint,
+.aop-quiet {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.aop-error {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--dsw-alias-label-error);
+}
+
+.aop-tool {
+  display: grid;
+  gap: 8px;
+  padding: 10px 0;
+  min-width: 0;
+}
+
+.aop-tool + .aop-tool {
+  border-top: 1px solid var(--dsw-alias-border-l2);
+}
+
+.aop-tool-row,
+.aop-check {
+  display: flex;
+  min-width: 0;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.aop-control {
+  width: 100%;
+  max-width: 260px;
+}
+
+.aop-control-sm {
+  width: 112px;
+  max-width: 112px;
+  flex: none;
+}
+
+.aop-tool .aop-control {
+  flex: 1 1 160px;
+  max-width: 220px;
+  min-width: 0;
+}
+
+.aop-advanced {
+  border-top: 1px solid var(--dsw-alias-border-l2);
+  padding-top: 8px;
+}
+
+.aop-advanced-toggle {
+  appearance: none;
+  width: 100%;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 8px;
+  background: var(--dsw-alias-bg-layer-3);
+  font: inherit;
+  color: var(--dsw-alias-label-secondary);
+  text-align: left;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 12px;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.5;
+}
+
+.aop-advanced-toggle:hover {
+  border-color: var(--dsw-alias-label-dimmed);
+  color: var(--dsw-alias-label-primary);
+  background: var(--dsw-alias-bg-layer-2);
+}
+
+.aop-advanced-toggle:focus-visible {
+  outline: 2px solid var(--dsw-alias-brand-primary);
+  outline-offset: 1px;
+}
+
+.aop-advanced-toggle[aria-expanded="true"] {
+  color: var(--dsw-alias-label-primary);
+}
+
+[data-aop-delivery] [data-slot="input"] {
+  height: 34px;
+  border-radius: 8px;
+  border-color: var(--dsw-alias-border-l2);
+  background: var(--dsw-alias-bg-layer-3);
+  font-size: 13px;
+  color: var(--dsw-alias-label-primary);
+}
+
+[data-aop-delivery] [data-slot="select-trigger"] {
+  height: 34px;
+  border-radius: 8px;
+  border-color: var(--dsw-alias-border-l2);
+  background: var(--dsw-alias-bg-layer-3);
+  font-size: 13px;
+}
+
+[data-aop-delivery] [data-slot="tabs-list"] {
+  background: var(--dsw-alias-bg-layer-3);
+  border-color: var(--dsw-alias-border-l2);
+}
+
+[data-aop-delivery] [data-slot="tabs-trigger"][data-state="active"] {
+  background: var(--dsw-alias-bg-layer-2);
+  color: var(--dsw-alias-label-primary);
+}

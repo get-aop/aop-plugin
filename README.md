@@ -8,7 +8,8 @@
 
 $$\text{Plan} \longrightarrow \text{Implementation} \longleftrightarrow \text{Review} \longleftrightarrow \text{Browser QA} \longrightarrow \text{Ship (yolo only)}$$
 
-Each role runs with independent context, specific model/thinking profiles, tailored toolsets, and rigid evaluator gates.
+Each role runs with independent context, a configurable provider/model route, tailored toolsets, and rigid evaluator gates. Per-role reasoning or thinking effort is intentionally not exposed: current Harness cannot propagate it reliably.
+The published client is a lazy Harness module (`window.__ModuleLoader__.load`). Its Tailwind utilities use the `aop:` prefix, semantic tokens are scoped to the AOP card, and Radix content is mounted in an AOP-owned portal root; the Host document is not reset.
 
 ## Slash commands
 
@@ -55,17 +56,39 @@ stateDiagram-v2
 
 ---
 
+## Harness compatibility
+
+The Host workflow requires the session-backed subagent, tool-access metadata,
+workspace-access classification, and child-result validation contracts that
+are present on the latest DeepSeek Harness default branch but not in the
+published `0.1.0-rc.8` packages. Users must clone and build the latest Harness
+source. The source tree may still report an rc.8 package version, so the plugin
+also performs a runtime capability gate and fails loudly instead of silently
+dropping evaluator isolation or QA evidence validation.
+
 ## Installation & Configuration
 
-### 1. Install
-
-Add `@get-aop/aop-plugin` to your DeepSeek Harness environment:
+### 1. Build the latest Harness source
 
 ```bash
-pnpm add @get-aop/aop-plugin
+git clone https://github.com/deepseek-ai/deepseek-harness.git
+cd deepseek-harness
+git pull --ff-only
+pnpm install --frozen-lockfile
+pnpm build
 ```
 
-### 2. Configure in `cordis.yml`
+Do not substitute the npm-published rc.8 CLI for this source build.
+
+### 2. Install the plugin into the web profile
+
+From the cloned Harness repository:
+
+```bash
+node apps/cli/lib/bin.js plugin --profile web add @get-aop/aop-plugin
+```
+
+### 3. Configure in `cordis.yml`
 
 Mount the plugin in your `cordis.yml` profile or overlay:
 
@@ -142,6 +165,22 @@ Mount the plugin in your `cordis.yml` profile or overlay:
 ```
 
 ---
+### Settings UI and lifecycle
+
+The smallest bootstrap is an entry with an empty config:
+
+```yaml
+- id: aop-delivery
+  name: '@get-aop/aop-plugin'
+  config: {}
+```
+
+The entry config is the Cordis base layer for the `aop-delivery` Host settings namespace. The Settings card edits only the user layer. A field reset emits a nested `unset`, so it re-inherits the entry/base value (or the safe default); **Reset all** clears every user override. Save sends one revision-fenced `settings.mutate` request containing all staged path operations. Conflicts, read-only Hosts, unavailable namespaces, and Host rejection preserve the draft instead of silently discarding it.
+
+Settings apply to the next `aop_delivery` invocation. Each invocation resolves and snapshots the current settings exactly once, so a settings commit cannot change an in-flight workflow. Provider/model choices are refreshed from forwarded `llm.models` events; custom provider and model identifiers remain available when a catalog is unavailable. Tool names are editable structured grants because Harness has no tool-catalog API.
+
+All workflow policy fields and every role's provider, model, tool presentation, tools, access, browser-navigation, and QA-evidence flags are represented. Reasoning/thinking effort is deliberately absent until Harness can propagate it end to end.
+
 
 ## Tool API
 

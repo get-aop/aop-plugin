@@ -47,8 +47,8 @@ export interface Config {
   runTimeoutMs?: number
   /** Wall-clock cap per workflow phase in milliseconds (default `1800000`). */
   phaseTimeoutMs?: number
-  /** Per-role route and tool restrictions. */
-  roles: Record<RoleName, RoleConfig>
+  /** Per-role route and tool restrictions. Omitted roles use safe defaults. */
+  roles?: Partial<Record<RoleName, RoleConfig>>
 }
 
 /** Parameters passed when calling the `aop_delivery` / `delivery_workflow` tool. */

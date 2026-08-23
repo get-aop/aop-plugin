@@ -1,6 +1,16 @@
-# AOP Software Delivery Workflow Plugin Configuration Example
-# Mount this entry into your cordis.yml or profile overlay.
+# Minimal bootstrap is sufficient; the Settings card supplies user overrides.
+# Entry config is the base layer for the `aop-delivery` namespace. Resetting a
+# field in the UI unsets that user value and re-inherits this base/default.
+# Settings are snapshotted when each next workflow invocation starts.
+# Reasoning/thinking effort is intentionally not configured (Harness cannot
+# propagate per-role effort yet).
+# For a fully explicit deployment, use the complete example below.
+#
+# - id: aop-delivery
+#   name: '@get-aop/aop-plugin'
+#   config: {}
 
+# Full Cordis entry:
 - id: aop-delivery
   name: '@get-aop/aop-plugin'
   config:

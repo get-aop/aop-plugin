@@ -6,16 +6,30 @@
  */
 
 import type { Context } from '@deepseek-ai/cordis'
+import { installSettingsSection, settingsNamespace } from '@deepseek-ai/dsh-settings'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import z from '@deepseek-ai/schemastery'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import { boundContextSummary, createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { JsonValue, Session } from '@deepseek-ai/dsh-session'
-import { defineTool } from '@deepseek-ai/dsh-tools'
-import type { ToolCallView, ToolPresentationMode, ToolResultView } from '@deepseek-ai/dsh-tools'
-import type { WorkflowChildValidationInfo, WorkflowResult, WorkflowRun } from '@deepseek-ai/dsh-workflow'
+import { defineTool, type ToolRunContext } from '@deepseek-ai/dsh-tools'
+import type { ToolCallView, ToolResultView } from '@deepseek-ai/dsh-tools'
+import type { WorkflowAgentInfo, WorkflowResult, WorkflowRun, WorkflowRunInfo } from '@deepseek-ai/dsh-workflow'
+import type { CommandInvocation } from '@deepseek-ai/dsh-commands'
 import type {} from '@deepseek-ai/dsh-subagent'
+import type {} from '@deepseek-ai/dsh-system-prompt'
 import { AOP_DELIVERY_WORKFLOW_SCRIPT } from './script'
+import {
+  AOP_DEFAULTS,
+  AOP_SETTINGS_NAMESPACE,
+  AopDeliveryConfigSchema,
+  DEFAULT_CONFIG,
+  DEFAULT_ROLES,
+  ROLE_NAMES,
+  normalizedText,
+  positiveInteger,
+  resolveConfig,
+  type ResolvedConfig,
+} from './config'
 import type {
   Config as ConfigInterface,
   DeliveryCallArgs,
@@ -43,58 +57,16 @@ export type {
   ToolGrant,
 }
 export { AOP_DELIVERY_WORKFLOW_SCRIPT } from './script'
+/** Schemastery schema shared by Cordis entry config and the Host settings namespace. */
+export const Config = AopDeliveryConfigSchema
+export { AOP_DEFAULTS, AOP_SETTINGS_NAMESPACE, AopDeliveryConfigSchema, DEFAULT_CONFIG, DEFAULT_ROLES, resolveConfig }
 export const name = 'aop-delivery-workflow'
-export const inject = ['tools', 'workflowEngine', 'subagents', 'systemPrompt', 'sessions', 'commands', 'llm']
-const toolGrantSchema = z.object({
-  name: z.string().required(),
-  access: z.union(['read', 'write'] as const).required(),
-  browserEvidence: z.boolean(),
-  browserNavigation: z.boolean(),
-})
-
-const roleConfigSchema = z.object({
-  provider: z.string(),
-  model: z.string(),
-  toolPresentation: z.union(['native', 'code', 'both'] as const),
-  tools: z.array(toolGrantSchema).required(),
-})
-
-/** Schemastery configuration for the AOP delivery workflow plugin. */
-export const Config = z.object({
-  subagentProvider: z.string().default('spawn'),
-  maxCycles: z.number().step(1).min(1).max(Number.MAX_SAFE_INTEGER).default(8),
-  maxFindings: z.number().step(1).min(1).max(Number.MAX_SAFE_INTEGER).default(64),
-  maxArtifactChars: z.number().step(1).min(1).max(Number.MAX_SAFE_INTEGER).default(32_768),
-  maxResultChars: z.number().step(1).min(1).max(Number.MAX_SAFE_INTEGER).default(262_144),
-  runTimeoutMs: z.number().step(1).min(1).max(Number.MAX_SAFE_INTEGER).default(3_600_000),
-  phaseTimeoutMs: z.number().step(1).min(1).max(Number.MAX_SAFE_INTEGER).default(1_800_000),
-  roles: z.object({
-    plan: roleConfigSchema.required(),
-    implementation: roleConfigSchema.required(),
-    review: roleConfigSchema.required(),
-    qa: roleConfigSchema.required(),
-  }).required(),
-})
-interface ResolvedRoleConfig {
-  readonly provider?: string
-  readonly model?: string
-  readonly toolPresentation?: ToolPresentationMode
-  readonly tools: readonly ToolGrant[]
-  readonly toolAccess: Readonly<Record<string, ToolAccess>>
+type WorkflowChildValidationInfo = WorkflowAgentInfo & {
+  readonly localAgent: Agent | undefined
+  readonly sessionStartSeq: number | undefined
 }
 
-interface ResolvedConfig {
-  readonly subagentProvider: string
-  readonly maxCycles: number
-  readonly maxFindings: number
-  readonly maxArtifactChars: number
-  readonly maxResultChars: number
-  readonly runTimeoutMs: number
-  readonly phaseTimeoutMs: number
-  readonly roles: Readonly<Record<RoleName, ResolvedRoleConfig>>
-}
-const ROLE_NAMES: readonly RoleName[] = ['plan', 'implementation', 'review', 'qa']
-const RESULT_OVERHEAD_CHARS = 1_024
+
 const TOOL_ERROR_PREFIX = 'Error: '
 const PERSONAS: Readonly<Record<RoleName, string>> = {
   plan: 'You are the delivery planner. Inspect the repository and produce a decision-complete plan. Never modify files.',
@@ -122,105 +94,15 @@ const OUTPUT_PROPERTIES = {
   result: { type: 'json', required: true },
 } as const
 
-function normalizedText(value: string, propertyName: string): string {
-  if (value.length === 0 || value !== value.trim()) throw new TypeError(`${propertyName} must be a non-empty normalized string`)
-  return value
-}
-
-function positiveInteger(value: number, propertyName: string): number {
-  if (!Number.isSafeInteger(value) || value < 1) throw new TypeError(`${propertyName} must be a positive safe integer`)
-  return value
-}
-
-function resolveRole(role: RoleName, config: RoleConfig): ResolvedRoleConfig {
-  const provider = config.provider === undefined ? undefined : normalizedText(config.provider, `${role}.provider`)
-  const model = config.model === undefined ? undefined : normalizedText(config.model, `${role}.model`)
-  if (model !== undefined && provider === undefined) {
-    throw new TypeError(`${role}.model requires ${role}.provider so the preflight route check can run`)
-  }
-  const toolPresentation = config.toolPresentation
-  if (toolPresentation !== undefined && !['native', 'code', 'both'].includes(toolPresentation)) {
-    throw new TypeError(`${role}.toolPresentation must be native, code, or both`)
-  }
-  if (role !== 'implementation' && toolPresentation !== undefined && toolPresentation !== 'native') {
-    throw new TypeError(`${role}.toolPresentation must be native for evaluator roles`)
-  }
-  const tools = config.tools.map((tool, index): ToolGrant => {
-    const toolName = normalizedText(tool.name, `${role}.tools[${index}].name`)
-    const access: unknown = tool.access
-    const browserEvidence: unknown = tool.browserEvidence
-    const browserNavigation: unknown = tool.browserNavigation
-    if (access !== 'read' && access !== 'write') throw new TypeError(`${role}.tools[${index}].access must be read or write`)
-    if (browserEvidence !== undefined && typeof browserEvidence !== 'boolean') {
-      throw new TypeError(`${role}.tools[${index}].browserEvidence must be a boolean`)
-    }
-    if (browserNavigation !== undefined && typeof browserNavigation !== 'boolean') {
-      throw new TypeError(`${role}.tools[${index}].browserNavigation must be a boolean`)
-    }
-    if (role !== 'implementation' && access === 'write') throw new TypeError(`${role}.tools cannot grant write access`)
-    if (role !== 'qa' && (browserEvidence === true || browserNavigation === true)) {
-      throw new TypeError(`${role}.tools cannot grant browser evidence`)
-    }
-    if (browserNavigation === true && browserEvidence === true) {
-      throw new TypeError(`${role}.tools[${index}] cannot be both browserNavigation and browserEvidence`)
-    }
-    return {
-      name: toolName,
-      access,
-      ...browserEvidence === true ? { browserEvidence: true } : {},
-      ...browserNavigation === true ? { browserNavigation: true } : {},
-    }
-  })
-  if (new Set(tools.map(tool => tool.name)).size !== tools.length) throw new TypeError(`${role}.tools must not contain duplicates`)
-  if ((role === 'plan' || role === 'review') && tools.length === 0) {
-    throw new TypeError(`${role}.tools must include at least one read grant`)
-  }
-  if (role === 'implementation' && !tools.some(tool => tool.access === 'write')) {
-    throw new TypeError('implementation.tools must include at least one write grant')
-  }
-  if (role === 'qa' && !tools.some(tool => tool.browserEvidence === true)) {
-    throw new TypeError('qa.tools must include at least one browserEvidence grant')
-  }
-  if (role === 'qa' && tools.filter(tool => tool.browserNavigation === true).length !== 1) {
-    throw new TypeError('qa.tools must include exactly one browserNavigation grant')
-  }
-  const presentation = role === 'implementation' ? toolPresentation : 'native'
-  return {
-    ...(provider === undefined ? {} : { provider }),
-    ...(model === undefined ? {} : { model }),
-    ...(presentation === undefined ? {} : { toolPresentation: presentation }),
-    tools,
-    toolAccess: Object.fromEntries(tools.map(tool => [tool.name, tool.access])),
-  }
-}
-
-function resolveConfig(config: Config): ResolvedConfig {
-  const subagentProvider = normalizedText(config.subagentProvider ?? 'spawn', 'subagentProvider')
-  const maxCycles = positiveInteger(config.maxCycles ?? 8, 'maxCycles')
-  const maxFindings = positiveInteger(config.maxFindings ?? 64, 'maxFindings')
-  const maxArtifactChars = positiveInteger(config.maxArtifactChars ?? 32_768, 'maxArtifactChars')
-  const maxResultChars = positiveInteger(config.maxResultChars ?? 262_144, 'maxResultChars')
-  const runTimeoutMs = positiveInteger(config.runTimeoutMs ?? 3_600_000, 'runTimeoutMs')
-  const phaseTimeoutMs = positiveInteger(config.phaseTimeoutMs ?? 1_800_000, 'phaseTimeoutMs')
-  const minimumResultChars = maxArtifactChars * (ROLE_NAMES.length + 1) + RESULT_OVERHEAD_CHARS
-  if (!Number.isSafeInteger(minimumResultChars) || maxResultChars < minimumResultChars) {
-    throw new TypeError(`maxResultChars must be at least ${minimumResultChars} for maxArtifactChars ${maxArtifactChars}`)
-  }
-  const roles = Object.fromEntries(
-    ROLE_NAMES.map(role => [role, resolveRole(role, config.roles[role])]),
-  ) as Record<RoleName, ResolvedRoleConfig>
-  return { subagentProvider, maxCycles, maxFindings, maxArtifactChars, maxResultChars, runTimeoutMs, phaseTimeoutMs, roles }
-}
-
 /**
  * Fail before the workflow starts when a role names a provider/model route the
  * deployment does not serve, so a misconfigured evaluator surfaces as an
  * immediate, readable error instead of a later "child failed" terminal.
  *
- * The check uses `resolveModelInfo` — the route-owning adapter's authoritative
  * exact-model lookup — rather than the advisory catalog, so pass-through
  * adapters that serve unlisted model ids are not falsely rejected.
  */
+export const inject = ['tools', 'workflowEngine', 'subagents', 'systemPrompt', 'sessions', 'commands', 'llm']
 async function preflightRoleModels(ctx: Context, roles: ResolvedConfig['roles'], signal?: AbortSignal): Promise<void> {
   for (const role of ROLE_NAMES) {
     const route = roles[role]
@@ -244,7 +126,7 @@ async function preflightRoleModels(ctx: Context, roles: ResolvedConfig['roles'],
       let available = ''
       try {
         const models = await ctx.llm.listModels(route.provider)
-        if (models.length > 0) available = ` (available: ${models.map((model: any) => model.id).join(', ')})`
+        if (models.length > 0) available = ` (available: ${models.map(model => model.id).join(', ')})`
       } catch {
         // Provider is not registered at all: nothing to list.
       }
@@ -256,16 +138,19 @@ async function preflightRoleModels(ctx: Context, roles: ResolvedConfig['roles'],
 function validateProvider(ctx: Context, providerName: string, roles: ResolvedConfig['roles']): void {
   const provider = ctx.subagents.getProvider(providerName)
   if (provider === undefined) throw new Error(`Delivery subagent provider "${providerName}" is not registered`)
-  if (!provider.sessionBacked) throw new Error(`Delivery subagent provider "${providerName}" is not session-backed; delivery roles require authoritative child sessions`)
+  const missing = [
+    ...(provider.sessionBacked === true ? [] : ['sessionBacked']),
+    ...(provider.capabilities.outputSchema === true ? [] : ['outputSchema']),
+    ...(provider.capabilities.persona === true ? [] : ['persona']),
+    ...(provider.capabilities.toolFilter === true ? [] : ['toolFilter']),
+    ...(provider.capabilities.toolAccess === true ? [] : ['toolAccess']),
+    ...(ROLE_NAMES.some(role => roles[role].toolPresentation !== undefined)
+      && provider.capabilities.toolPresentation !== true ? ['toolPresentation'] : []),
+  ]
+  if (missing.length > 0) {
+    throw new Error(`AOP requires the latest Harness source; published 0.1.0-rc.8 is missing ${missing.join(', ')} on subagent provider "${providerName}"`)
+  }
   if (provider.inheritsParentContext) throw new Error(`Delivery subagent provider "${providerName}" inherits parent context; delivery roles require fresh children`)
-  const capabilities = ['outputSchema', 'persona', 'toolFilter', 'toolAccess'] as const
-  for (const capability of capabilities) {
-    if (!provider.capabilities[capability]) throw new Error(`Delivery subagent provider "${providerName}" does not support ${capability}`)
-  }
-  if (ROLE_NAMES.some(role => roles[role].toolPresentation !== undefined)
-    && !provider.capabilities.toolPresentation) {
-    throw new Error(`Delivery subagent provider "${providerName}" does not support toolPresentation`)
-  }
 }
 
 function validateRoleTools(ctx: Context, parent: NonNullable<Parameters<typeof ctx.tools.schemas>[0]>, roles: ResolvedConfig['roles']): void {
@@ -631,8 +516,20 @@ function presentResult(_args: DeliveryCallArgs, _result: { content: ContentBlock
 }
 
 /** Register the AOP delivery workflow plugin. */
-export function apply(ctx: Context, config: Config): void {
-  const resolved = resolveConfig(config)
+export function apply(ctx: Context, config: Config = {}): void {
+  resolveConfig(config)
+  let currentConfig = (): Config => config
+  installSettingsSection(
+    ctx,
+    settingsNamespace(AOP_SETTINGS_NAMESPACE),
+    AopDeliveryConfigSchema,
+    config,
+    {
+      setSource: source => { currentConfig = source },
+      onChange: () => {},
+      validate: candidate => { resolveConfig(candidate) },
+    },
+  )
   ctx.systemPrompt.section({
     name: 'tool:aop-delivery',
     order: 117,
@@ -651,13 +548,15 @@ export function apply(ctx: Context, config: Config): void {
     },
     output: {
       schema: { type: 'object', additionalProperties: false, properties: OUTPUT_PROPERTIES },
-      render: (_args: unknown, value: any) => [{ type: 'text', text: renderSuccess(value.result) }],
+      render: (_args: unknown, value: JsonValue) => [{ type: 'text', text: renderSuccess(isRecord(value) ? value['result'] : value) }],
     },
-    async execute(args: any, exec: any) {
+    async execute(args: DeliveryCallArgs, exec: ToolRunContext) {
       const parent = exec.agent
       if (parent === undefined) throw new Error('AOP delivery workflow requires a calling agent (exec.agent was undefined)')
       const objective = normalizedText(args.objective, 'objective')
       const qaUrl = args.qaUrl === undefined ? undefined : validateQaUrl(args.qaUrl)
+      // Resolve exactly once: settings commits during a run never affect its snapshot.
+      const resolved = resolveConfig(currentConfig())
       const qaInstructions = args.qaInstructions === undefined ? undefined : normalizedText(args.qaInstructions, 'qaInstructions')
       const maxCycles = resolveMaxCycles(args.maxCycles, resolved.maxCycles)
       const shipMode = resolveShipMode(args.mode)
@@ -724,7 +623,7 @@ export function apply(ctx: Context, config: Config): void {
         clearTimeout(phaseTimer)
         phaseTimer = setTimeout(() => { run.cancel(`phase "${phaseTitle}" exceeded phaseTimeoutMs`) }, resolved.phaseTimeoutMs)
       }
-      const offPhase = ctx.on('workflow/phase', (info: any, title: string) => {
+      const offPhase = ctx.on('workflow/phase', (info: WorkflowRunInfo, title: string) => {
         if (info.id !== run.id) return
         if (title === 'Implementation' || title === 'Ship') {
           // Implementation and Ship are the only phases that legitimately
@@ -776,7 +675,7 @@ export function apply(ctx: Context, config: Config): void {
     description,
     input: { hint: '<objective>' },
     recordInput: false,
-    handler: (invocation: any) => {
+    handler: (invocation: CommandInvocation) => {
       const objective = invocation.rawInput.trim()
       if (objective.length === 0) {
         return Promise.resolve({ kind: 'error', text: `Usage: /${name} <objective>` })
